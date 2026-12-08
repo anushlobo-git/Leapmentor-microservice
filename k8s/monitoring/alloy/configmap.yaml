@@ -1,80 +1,230 @@
+
+# GRAFANA ALLOY CONFIGURATION
+
+# This ConfigMap stores the configuration used by Grafana Alloy.
+#
+# Alloy collects three types of information:
+# 1. Kubernetes Pod logs
+# 2. Kubernetes cluster events
+# 3. Node-level system journal logs
+#
+# All collected logs are forwarded to Loki.
+
 apiVersion: v1
 kind: ConfigMap
+
 metadata:
+  # Name of the ConfigMap.
+  # This name must match the ConfigMap referenced in the Alloy DaemonSet.
   name: alloy-config
+
+  # Namespace where this ConfigMap is created.
   namespace: monitoring
+
 data:
+  # The configuration file that Alloy will read.
+  # The | symbol allows us to write multiple lines of configuration.
   config.alloy: |
+
+    # 1. KUBERNETES POD DISCOVERY
+
+    # Discovers Kubernetes Pods using the Kubernetes API.
+    #
+    # Since Alloy runs as a DaemonSet, every Alloy Pod runs
+    # on a particular Kubernetes node.
+    #
+    # NODE_NAME contains the name of that node.
+    # The field selector ensures this Alloy instance discovers
+    # only Pods scheduled on its own node.
+
     discovery.kubernetes "pods" {
+
+      # Discover Kubernetes Pods.
       role = "pod"
 
       selectors {
-        role  = "pod"
+        # Apply the selector to Pod resources.
+        role = "pod"
+
+        # Filter Pods using their assigned node name.
+        # sys.env("NODE_NAME") reads the environment variable
+        # supplied by the Alloy DaemonSet.
         field = "spec.nodeName=" + sys.env("NODE_NAME")
       }
     }
 
+
+    # 2. POD LOG LABEL RELABELING
+
+    # Kubernetes discovery provides metadata about discovered
+    # Pods, such as namespace, Pod name and container name.
+    #
+    # This component converts selected Kubernetes metadata
+    # into useful labels for identifying logs in Loki.
+
     discovery.relabel "pod_logs" {
+
+      # Receive the discovered Pod targets from the
+      # Kubernetes discovery component above.
       targets = discovery.kubernetes.pods.targets
 
+      # Rule 1:
+      # Extract the Kubernetes namespace and store it
+      # as a label named "namespace".
       rule {
         source_labels = ["__meta_kubernetes_namespace"]
         target_label  = "namespace"
       }
 
+      # Rule 2:
+      # Extract the Pod name and store it as "pod".
       rule {
         source_labels = ["__meta_kubernetes_pod_name"]
         target_label  = "pod"
       }
 
+      # Rule 3:
+      # Extract the container name and store it as "container".
       rule {
         source_labels = ["__meta_kubernetes_pod_container_name"]
         target_label  = "container"
       }
 
+      # Rule 4:
+      # Extract the Kubernetes label
+      # app.kubernetes.io/name and store it as "app".
       rule {
         source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_name"]
         target_label  = "app"
       }
     }
 
+
+    # 3. COLLECT KUBERNETES POD LOGS
+
+    # Reads container logs from the discovered Kubernetes Pods.
+    #
+    # The targets come from the relabeling component above.
+    # After collecting the logs, Alloy forwards them to Loki.
+
     loki.source.kubernetes "pod_logs" {
-      targets    = discovery.relabel.pod_logs.output
+
+      # Use the Pod targets after metadata relabeling.
+      targets = discovery.relabel.pod_logs.output
+
+      # Forward collected logs to the Loki write component.
       forward_to = [loki.write.default.receiver]
     }
+
+
+    # 4. COLLECT KUBERNETES CLUSTER EVENTS
+
+    # Collects Kubernetes events, such as:
+    # - Pod scheduling failures
+    # - Container restarts
+    # - Image pull failures
+    # - Pod lifecycle events
+    #
+    # These events help us understand what is happening
+    # inside the Kubernetes cluster.
 
     loki.source.kubernetes_events "cluster_events" {
-      job_name   = "kubernetes-events"
+
+      # Name used to identify this event log source.
+      job_name = "kubernetes-events"
+
+      # Format Kubernetes events as logfmt.
       log_format = "logfmt"
+
+      # Forward collected events to Loki.
       forward_to = [loki.write.default.receiver]
     }
 
+
+    # 5. JOURNAL LOG RELABELING
+
+    # Prepares system journal metadata before the journal logs
+    # are sent to Loki.
+    #
+    # Journal logs contain metadata such as systemd unit names
+    # and log priority levels.
+    #
+    # This component defines rules that the journal source
+    # applies through its relabel_rules property.
+
     loki.relabel "journal" {
+
+      # No direct forwarding is configured here.
+      # This component exposes its rules for the journal source.
       forward_to = []
 
+      # Rule 1:
+      # Extract the systemd unit name from journal metadata
+      # and store it in a label called "unit".
       rule {
         source_labels = ["__journal__systemd_unit"]
         target_label  = "unit"
       }
 
+      # Rule 2:
+      # Extract the journal priority keyword and store it
+      # in a label called "level".
+      # Examples: info, warning, err, debug.
       rule {
         source_labels = ["__journal_priority_keyword"]
         target_label  = "level"
       }
     }
 
+
+    # 6. COLLECT NODE SYSTEM JOURNAL LOGS
+
+    # Reads system journal logs from the Kubernetes node.
+    #
+    # The DaemonSet mounts the node's journal directory
+    # into the Alloy container at /run/log/journal.
+    #
+    # This allows Alloy to collect node-level system logs.
+
     loki.source.journal "node" {
-      path          = "/run/log/journal"
+
+      # Location of the mounted system journal directory.
+      path = "/run/log/journal"
+
+      # Apply the journal relabeling rules defined above.
       relabel_rules = loki.relabel.journal.rules
+
+      # Attach additional labels to identify the source node
+      # and distinguish node logs from other log sources.
       labels = {
-        node     = sys.env("NODE_NAME"),
+        # Name of the Kubernetes node running this Alloy Pod.
+        node = sys.env("NODE_NAME"),
+
+        # Identifies these logs as node-level logs.
         log_type = "node",
       }
+
+      # Forward collected journal logs to Loki.
       forward_to = [loki.write.default.receiver]
     }
 
+
+    # 7. SEND ALL LOGS TO LOKI
+
+    # This component is the destination for the log pipelines.
+    #
+    # Pod logs, Kubernetes events and node journal logs
+    # forward their data to this component.
+    #
+    # Loki receives the logs through its HTTP push API.
+
     loki.write "default" {
+
       endpoint {
+
+        # Loki service address and log ingestion endpoint.
+        # "loki" is the Kubernetes Service name.
+        # Port 3100 is Loki's default HTTP port.
         url = "http://loki:3100/loki/api/v1/push"
       }
     }

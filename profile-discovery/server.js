@@ -1,7 +1,6 @@
 const http = require("node:http");
 
 const createApp = require("./app");
-const { startCleanupCron } = require("./cron/cleanupAvailability");
 const container = require("./container");
 const env = require("./config/env");
 const logger = require("./utils/logger");
@@ -16,7 +15,6 @@ const startServer = async () => {
     if (!connected) {
       logger.warn("MONGO_URI is not configured; Profile & Discovery will remain not ready");
     }
-    startCleanupCron();
     server = httpServer.listen(env.port, () => {
       logger.info("Service listening", { port: env.port });
     });
