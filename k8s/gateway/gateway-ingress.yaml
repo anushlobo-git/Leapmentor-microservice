@@ -1,31 +1,83 @@
+# Specifies which Kubernetes API version is used for creating this resource.
+# networking.k8s.io/v1 is the stable API version for Ingress resources.
 apiVersion: networking.k8s.io/v1
+# Tells Kubernetes that we are creating an Ingress resource.
+# Ingress defines rules for allowing external HTTP/HTTPS traffic
+# to reach Services inside the Kubernetes cluster.
 kind: Ingress
+# Contains information that identifies this Ingress resource.
 metadata:
+  # We can use this name to identify it using kubectl.
   name: leapmentor
   namespace: leapmentor
+  # Labels are key-value pairs used to organize and identify resources.
   labels:
     app.kubernetes.io/name: leapmentor
     app.kubernetes.io/component: ingress
+  # Annotations provide additional configuration instructions
+  # to the NGINX Ingress Controller.
+  # Unlike labels, annotations can contain configuration values.
   annotations:
+    # Maximum HTTP request body size allowed through the Ingress.
+    # Here, 12m means 12 megabytes.
+    # Useful when users upload files through LeapMentor.
     nginx.ingress.kubernetes.io/proxy-body-size: 12m
+    # Maximum time (in seconds) that NGINX waits for a response
+    # from the backend service before timing out.
+    # Here, 3600 seconds = 60 minutes.
+    # Useful for long-running requests or connections.
     nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    # Maximum time (in seconds) that NGINX waits while sending
+    # the request to the backend service.
+    # Here, 3600 seconds = 60 minutes.
     nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+# Defines the actual Ingress configuration and routing rules.
 spec:
+  # Identifies which Ingress Controller should handle this resource.
+  # Here, the NGINX Ingress Controller watches and implements these rules.
   ingressClassName: nginx
   # Add the real public hostname to tls.hosts and rules.host after DNS is
   # configured. The TLS secret must contain a certificate for that hostname.
   tls:
+    # Lists the hostnames for which HTTPS should be configured.
+    # The certificate must be valid for this hostname.
     - hosts:
         - leapmentor.local
+      # Name of the Kubernetes TLS Secret containing the certificate
+      # and private key used by the Ingress Controller.
+      # This Secret must exist in the same namespace: leapmentor.
+      # It should contain tls.crt and tls.key.
       secretName: leapmentor-tls
   rules:
+    # Only requests containing this hostname match this rule.
+    # Example: https://leapmentor.local/api/v1/auth/login
     - host: leapmentor.local
+      # Defines how HTTP requests matching this hostname are handled.
       http:
+        # Defines the URL paths that should be forwarded.
         paths:
+          # Matches all paths beginning with /.
+          # Examples:
+          # /
+          # /api/v1/auth/login
+          # /api/v1/mentors
           - path: /
+            # Prefix means the path is matched based on its beginning.
+            # Since our path is /, it matches all normal application paths.
             pathType: Prefix
+            # Specifies the destination where matching requests
+            # should be forwarded.
             backend:
+              # The destination is a Kubernetes Service,
+              # not a particular Pod.
               service:
+                # Name of the destination Service.
+                # Kubernetes finds the Service named gateway
+                # in the leapmentor namespace.
                 name: gateway
+                # Specifies the port exposed by the Gateway Service.
                 port:
+                  # The Gateway Service receives traffic on port 8080.
+                  # Its targetPort forwards traffic to the Gateway Pod,
+                  # where NGINX listens on port 8080.
                   number: 8080

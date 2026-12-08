@@ -1,0 +1,28 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: availability-cleanup
+  namespace: leapmentor
+  labels:
+    app.kubernetes.io/name: profile-discovery
+    app.kubernetes.io/component: cronjob
+spec:
+  schedule: "0 0 * * *"
+  timeZone: "Asia/Kolkata"
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          containers:
+            - name: cleanup
+              image: leapmentor-local-profile-discovery:latest
+              imagePullPolicy: IfNotPresent
+              command: ["node", "cron/cleanupAvailability.js"]
+              envFrom:
+                - configMapRef:
+                    name: profile-discovery-config
+                - secretRef:
+                    name: profile-discovery-secrets
+          restartPolicy: OnFailure
